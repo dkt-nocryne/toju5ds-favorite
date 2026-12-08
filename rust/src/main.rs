@@ -14,9 +14,11 @@ use toju5ds_fav::updater::{self, Release, UreqHttp};
 use toju5ds_fav::{alerts, app_version, assets};
 
 const WIDTH: f32 = 540.0;
-const HEIGHT: f32 = 430.0;
-const PANEL_HEIGHT: f32 = 150.0;
+const HEIGHT: f32 = 405.0;
 const CARD: f32 = 96.0;
+const CARD_GAP: f32 = 4.0;
+const UPCOMING_GAP: f32 = CARD_GAP;
+const RACE_COMBO: f32 = 120.0;
 const SMALL: f32 = 32.0;
 const RED: Color32 = Color32::from_rgb(255, 0, 0);
 const GREEN: Color32 = Color32::from_rgb(22, 163, 74);
@@ -41,6 +43,7 @@ fn main() {
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let result = eframe::run_native(&title, options, Box::new(|cc| {
         install_japanese_font(&cc.egui_ctx);
+        cc.egui_ctx.set_theme(egui::ThemePreference::Light);
         let engine = Engine::new().map_err(|e| e.0)?;
         Ok(Box::new(FavApp::new(&cc.egui_ctx, engine)))
     }));
@@ -123,6 +126,7 @@ struct FavApp {
     password_feedback: String,
     updates: Option<Receiver<UpdateMsg>>,
     dialog: Dialog,
+    window_size: Option<Vec2>,
 }
 
 impl FavApp {
@@ -148,6 +152,7 @@ impl FavApp {
             password_feedback: "ゲーム起動後、その都度パスワードを入力してください。".into(),
             updates: None,
             dialog: Dialog::None,
+            window_size: None,
         };
         app.start_update_check(ctx);
         app
@@ -295,19 +300,26 @@ impl eframe::App for FavApp {
         if self.model.auto_enabled || self.updates.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        egui::CentralPanel::default().show(ui, |ui| {
-            self.controls(ui);
+        let margin = 8.0;
+        let frame = egui::Frame::central_panel(ui.style()).inner_margin(margin);
+        let content = egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            // Rows with a natural width decide the window width; full-width rows
+            // (separators, right-aligned buttons, wrapped text) follow it.
+            let mut width = self.controls(ui);
             ui.add_space(6.0);
-            self.cards(ui);
+            width = width.max(self.cards(ui));
             ui.add_space(6.0);
-            self.upcoming(ui);
+            width = width.max(self.upcoming(ui));
             ui.add_space(6.0);
-            self.footer(ui, &ctx);
+            self.footer(ui);
             if self.expanded {
                 ui.separator();
                 self.connection_panel(ui);
             }
-        });
+            // The panel's own rect fills the window; the cursor marks the real content end.
+            Vec2::new(width, ui.cursor().min.y - ui.max_rect().min.y - ui.spacing().item_spacing.y)
+        }).inner;
+        self.fit_window(&ctx, content + Vec2::splat(margin * 2.0));
         self.picker_window(&ctx);
         self.password_window(&ctx);
         self.dialogs(&ctx);
@@ -315,32 +327,48 @@ impl eframe::App for FavApp {
 }
 
 impl FavApp {
-    fn controls(&mut self, ui: &mut egui::Ui) {
+    /// Shrink or grow the fixed-size window to exactly fit the content.
+    fn fit_window(&mut self, ctx: &egui::Context, size: Vec2) {
+        let size = size.ceil();
+        if self.window_size != Some(size) {
+            self.window_size = Some(size);
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        }
+    }
+
+    /// Returns the natural width of the two control rows.
+    fn controls(&mut self, ui: &mut egui::Ui) -> f32 {
         let manual = !self.model.auto_enabled;
-        ui.horizontal(|ui| {
+        // Two compact lines: left race + stage, right race + arrows.
+        let races = || RACES.iter().map(|(r, _)| (*r, r.to_string()));
+        let first = egui::Grid::new("races").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
             ui.label("左F");
-            let races = || RACES.iter().map(|(r, _)| (*r, r.to_string()));
-            if let Some(race) = combo(ui, "left", 96.0, self.model.left, manual, races()) {
+            if let Some(race) = combo(ui, "left", RACE_COMBO, self.model.left, manual, races()) {
                 self.model.set_left(race);
             }
-            ui.label("右F");
-            if let Some(race) = combo(ui, "right", 96.0, self.model.right, manual, races()) {
-                self.model.set_right(race);
-            }
-            ui.separator();
             ui.label("ステージ");
             let stages = (MIN_STAGE..=MAX_STAGE).map(|s| (s, s.to_string()));
-            if let Some(stage) = combo(ui, "stage", 40.0, &self.model.stage.to_string(), manual, stages) {
+            if let Some(stage) = combo(ui, "stage", 56.0, &self.model.stage.to_string(), manual, stages) {
                 self.model.set_stage(stage);
             }
-            if ui.add_enabled(self.model.can_move(-1), egui::Button::new("←")).clicked() {
-                self.model.move_stage(-1);
+            ui.end_row();
+            ui.label("右F");
+            if let Some(race) = combo(ui, "right", RACE_COMBO, self.model.right, manual, races()) {
+                self.model.set_right(race);
             }
-            if ui.add_enabled(self.model.can_move(1), egui::Button::new("→")).clicked() {
-                self.model.move_stage(1);
-            }
+            ui.label("");
+            ui.horizontal(|ui| {
+                if ui.add_enabled(self.model.can_move(-1), egui::Button::new("←")).clicked() {
+                    self.model.move_stage(-1);
+                }
+                if ui.add_enabled(self.model.can_move(1), egui::Button::new("→")).clicked() {
+                    self.model.move_stage(1);
+                }
+            });
+            ui.end_row();
         });
-        ui.horizontal(|ui| {
+        ui.separator();
+        let second = ui.horizontal(|ui| {
             ui.label("アラート");
             let choices = self.model.alert_choices.clone().into_iter().map(|m| (m.clone(), m));
             let current = self.model.alert_monster.clone();
@@ -355,18 +383,28 @@ impl FavApp {
                 self.play_sound();
             }
         });
+        first.response.rect.width().max(second.response.rect.width())
     }
 
-    fn cards(&self, ui: &mut egui::Ui) {
-        ui.columns(4, |columns| {
-            for (column, card) in columns.iter_mut().zip(&self.model.cards) {
-                column.vertical_centered(|ui| {
+    /// Returns the natural width of the four cards.
+    fn cards(&self, ui: &mut egui::Ui) -> f32 {
+        // Adjacent cards, centred as a block when a control row is wider.
+        let total = CARD * 4.0 + CARD_GAP * 3.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = CARD_GAP;
+            let offset = ((ui.available_width() - total) / 2.0).floor();
+            if offset > 0.0 {
+                ui.add_space(offset - CARD_GAP);
+            }
+            for card in &self.model.cards {
+                ui.allocate_ui_with_layout(Vec2::new(CARD, CARD + 24.0),
+                                           egui::Layout::top_down(egui::Align::Center), |ui| {
                     ui.label(if card.label.is_empty() { " " } else { &card.label });
                     let image = egui::Image::new((self.texture(card.monster.as_deref()).id(), Vec2::splat(CARD)));
                     let response = ui.add(image);
                     if card.current {
-                        ui.painter().rect_stroke(response.rect.expand(3.0), CornerRadius::ZERO,
-                                                 Stroke::new(6.0, RED), StrokeKind::Outside);
+                        ui.painter().rect_stroke(response.rect, CornerRadius::ZERO,
+                                                 Stroke::new(8.0, RED), StrokeKind::Inside);
                     }
                     if let Some(monster) = &card.monster {
                         response.on_hover_text(monster);
@@ -374,19 +412,20 @@ impl FavApp {
                 });
             }
         });
+        total
     }
 
-    fn upcoming(&self, ui: &mut egui::Ui) {
-        ui.label("次の8ステージ（通常ローテーション）");
-        egui::Grid::new("upcoming").num_columns(4).spacing([10.0, 4.0]).show(ui, |ui| {
+    /// Returns the natural width of the 4x2 list.
+    fn upcoming(&self, ui: &mut egui::Ui) -> f32 {
+        egui::Grid::new("upcoming").num_columns(4).spacing([UPCOMING_GAP, 2.0]).show(ui, |ui| {
             for index in 0..8 {
                 ui.vertical(|ui| {
-                    ui.set_width(SMALL * 3.0 + 8.0);
+                    ui.set_width(SMALL * 3.0);
                     match self.model.upcoming.get(index) {
                         Some(prediction) => {
                             ui.label(format!("STAGE {}", prediction.stage));
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 2.0;
+                                ui.spacing_mut().item_spacing.x = 0.0;
                                 for monster in &prediction.monsters {
                                     ui.add(egui::Image::new((self.texture(Some(monster)).id(), Vec2::splat(SMALL))))
                                         .on_hover_text(monster);
@@ -403,16 +442,14 @@ impl FavApp {
                     ui.end_row();
                 }
             }
-        });
+        }).response.rect.width()
     }
 
-    fn footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn footer(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let label = if self.expanded { "自動取得 ▲" } else { "自動取得 ▼" };
             if ui.button(label).clicked() {
                 self.expanded = !self.expanded;
-                let height = if self.expanded { HEIGHT + PANEL_HEIGHT } else { HEIGHT };
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(WIDTH, height)));
             }
             ui.label(&self.model.status_short);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
