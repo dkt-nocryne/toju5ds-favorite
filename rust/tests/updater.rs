@@ -45,7 +45,13 @@ fn versions() {
     assert_eq!(updater::parse_version("v1.2.0").unwrap(), vec![1, 2]);
     assert!(updater::parse_version("1.10").unwrap() > updater::parse_version("1.9").unwrap());
     assert!(updater::parse_version("1.2-beta").is_err());
-    assert_eq!(toju5ds_fav::app_version(), "1.3");
+    // "1.3.0" in Cargo.toml is shown as "1.3"; "1.3.1" stays as is.
+    let cargo = env!("CARGO_PKG_VERSION");
+    let mut expected = cargo;
+    while let Some(rest) = expected.strip_suffix(".0") {
+        expected = rest;
+    }
+    assert_eq!(toju5ds_fav::app_version(), expected);
     assert_eq!(updater::asset_version("5ds_FAV_1.2.exe"), Some(vec![1, 2]));
     assert_eq!(updater::asset_version("other.exe"), None);
 }

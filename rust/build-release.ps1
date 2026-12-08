@@ -5,8 +5,8 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'toju5ds-fav-target' }
 Push-Location $here
 try {
-    cargo test --release
-    cargo build --release
+    cargo test --release; if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+    cargo build --release; if ($LASTEXITCODE -ne 0) { throw "build failed" }
     $version = (Select-String -Path Cargo.toml -Pattern '^version = "([0-9.]+)"').Matches[0].Groups[1].Value -replace '(\.0)+$', ''
     $dist = Join-Path $here '..\dist'
     New-Item -ItemType Directory -Force $dist | Out-Null

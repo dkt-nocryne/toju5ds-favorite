@@ -486,7 +486,7 @@ impl FavApp {
         ui.label(&self.model.connection_message);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.small("読み取り専用 · 通常の4人プレイ");
+            ui.small("読み取り専用 · ヘルモードの4人プレイ");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("手動に戻す").clicked() {
                     self.disconnect();

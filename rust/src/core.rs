@@ -305,7 +305,7 @@ impl Engine {
     /// Future BATTLE orders and shop purchases are deliberately not projected.
     pub fn predict_live(&self, state: &GameState, player_id: usize) -> Result<Prediction, FavError> {
         if !state.normal_mode || state.player_count != 4 {
-            return err("自動予測は通常の4人プレイに対応しています");
+            return err("自動予測はヘルモードの4人プレイに対応しています");
         }
         if state.stage < 1 || !(0..30).contains(&state.counter) {
             return err("ゲーム開始を待っています");

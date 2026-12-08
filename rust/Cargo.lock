@@ -2241,7 +2241,7 @@ dependencies = [
 
 [[package]]
 name = "toju5ds_fav"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "eframe",
  "encoding_rs",
