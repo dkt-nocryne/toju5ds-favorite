@@ -23,7 +23,7 @@ GUI・CUIは表示だけを担う（Python版と同じ方針）。画面状態�
 | ureq / serde_json | 更新確認（GitHub Releases API） | 同期HTTP（rustls）とJSON |
 | winresource（ビルド時のみ） | Exeアイコン | 既存 app.ico を埋め込む |
 
-画像・CSV・WAVは `favorite_app/` の既存ファイルをビルド時に埋め込み、データの二重管理を避ける。
+画像・CSV・WAVは `rust/assets/` に置き、ビルド時に埋め込む（Python版の削除時に `favorite_app/` から移動。中身は同一）。
 
 ## 互換性
 

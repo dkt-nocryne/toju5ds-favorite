@@ -1,4 +1,4 @@
-//! Assets embedded at build time from `../favorite_app` (see build.rs).
+//! Assets embedded at build time from `assets/` (see build.rs).
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 pub fn image(file: &str) -> Option<&'static [u8]> {

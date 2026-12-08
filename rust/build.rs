@@ -1,11 +1,11 @@
-//! Embeds the shared assets of `../favorite_app` (single source with the Python version)
+//! Embeds `assets/` (card images, CSVs, alert sound, icon)
 //! and the exe icon. Assets are listed explicitly so a missing file fails the build.
 use std::{env, fs, path::PathBuf};
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let assets = manifest.join("..").join("favorite_app").canonicalize()
-        .expect("favorite_app フォルダーが見つかりません");
+    let assets = manifest.join("assets").canonicalize()
+        .expect("assets フォルダーが見つかりません");
     let images = assets.join("images");
     let mut names: Vec<String> = fs::read_dir(&images).expect("images が読めません")
         .filter_map(|e| e.ok())

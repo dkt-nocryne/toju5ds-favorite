@@ -1,4 +1,5 @@
 //! Manual prediction must match the Python engine for every stage/race combination.
+//! `fixtures/python_manual.json` was generated from the 1.2 Python source (kept in the git history).
 mod common;
 use serde_json::Value;
 use toju5ds_fav::core::{read_rows, Engine, RACES};
