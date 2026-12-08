@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 use toju5ds_fav::connection::GameConnection;
@@ -15,6 +15,7 @@ use toju5ds_fav::{alerts, app_version, assets};
 
 const WIDTH: f32 = 540.0;
 const HEIGHT: f32 = 405.0;
+const PASSWORD_SIZE: [f32; 2] = [560.0, 480.0];
 const CARD: f32 = 96.0;
 const CARD_GAP: f32 = 4.0;
 const UPCOMING_GAP: f32 = CARD_GAP;
@@ -36,9 +37,8 @@ fn main() {
         .with_inner_size([WIDTH, HEIGHT])
         .with_resizable(false)
         .with_maximize_button(false);
-    if let Ok(icon) = image::load_from_memory(assets::APP_PNG) {
-        let icon = icon.to_rgba8();
-        viewport = viewport.with_icon(egui::IconData { width: icon.width(), height: icon.height(), rgba: icon.into_raw() });
+    if let Some(icon) = app_icon() {
+        viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let result = eframe::run_native(&title, options, Box::new(|cc| {
@@ -50,6 +50,11 @@ fn main() {
     if let Err(error) = result {
         show_fatal(&error.to_string());
     }
+}
+
+fn app_icon() -> Option<egui::IconData> {
+    let icon = image::load_from_memory(assets::APP_PNG).ok()?.to_rgba8();
+    Some(egui::IconData { width: icon.width(), height: icon.height(), rgba: icon.into_raw() })
 }
 
 /// Data and image check without opening a window (used after building the exe).
@@ -127,6 +132,7 @@ struct FavApp {
     updates: Option<Receiver<UpdateMsg>>,
     dialog: Dialog,
     window_size: Option<Vec2>,
+    password_size: Option<Vec2>,
 }
 
 impl FavApp {
@@ -153,15 +159,16 @@ impl FavApp {
             updates: None,
             dialog: Dialog::None,
             window_size: None,
+            password_size: None,
         };
         app.start_update_check(ctx);
         app
     }
 
-    /// Only a released exe (5ds_FAV_<version>.exe) checks; development builds never do.
+    /// Only a released exe (5ds_FAV.exe or 5ds_FAV_<version>.exe) checks; development builds never do.
     fn start_update_check(&mut self, ctx: &egui::Context) {
         let Some(exe) = updater::running_exe() else { return };
-        if exe.file_name().and_then(|n| n.to_str()).and_then(updater::asset_version).is_none() {
+        if !exe.file_name().and_then(|n| n.to_str()).is_some_and(updater::is_release_name) {
             return;
         }
         let (sender, receiver) = channel();
@@ -530,15 +537,26 @@ impl FavApp {
         self.picker_open &= open;
     }
 
+    /// The password list opens in its own small OS window, sized to its content.
     fn password_window(&mut self, ctx: &egui::Context) {
         if !self.passwords_open {
             return;
         }
-        let mut open = true;
-        egui::Window::new("隠しパスワード").open(&mut open).collapsible(false).resizable(false)
-            .default_width(560.0).show(ctx, |ui| {
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title("隠しパスワード")
+            .with_inner_size(PASSWORD_SIZE)
+            .with_resizable(false)
+            .with_maximize_button(false)
+            .with_minimize_button(false);
+        if let Some(icon) = app_icon() {
+            builder = builder.with_icon(icon);
+        }
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("passwords"), builder, |ui, _| {
+            let margin = 10.0;
+            let frame = egui::Frame::central_panel(ui.style()).inner_margin(margin);
+            let size = egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 ui.label("行をクリックするとパスワードだけをコピーします。");
-                egui::Grid::new("passwords").num_columns(3).striped(true).spacing([16.0, 6.0]).show(ui, |ui| {
+                let grid = egui::Grid::new("passwords").num_columns(3).striped(true).spacing([16.0, 6.0]).show(ui, |ui| {
                     ui.strong("パスワード");
                     ui.strong("モンスター");
                     ui.strong("合成方法");
@@ -556,12 +574,35 @@ impl FavApp {
                 });
                 ui.separator();
                 ui.label(&self.password_feedback);
-            });
-        self.passwords_open = open;
+                Vec2::new(grid.response.rect.width(),
+                          ui.cursor().min.y - ui.max_rect().min.y - ui.spacing().item_spacing.y)
+            }).inner;
+            let size = (size + Vec2::splat(margin * 2.0)).ceil();
+            if self.password_size != Some(size) {
+                self.password_size = Some(size);
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            }
+            if ui.ctx().input(|i| i.viewport().close_requested()) {
+                self.passwords_open = false;
+            }
+        });
+    }
+
+    /// Swap the download in as 5ds_FAV.exe and start it; put everything back on failure.
+    fn restart_with(&self, downloaded: &Path) -> Result<(), String> {
+        let running = updater::running_exe().ok_or("実行中のExeを確認できません")?;
+        let manual = format!("{} を直接起動してください。", downloaded.display());
+        let (installed, old) = updater::install(downloaded, &running)
+            .map_err(|e| format!("{e}\n{manual}"))?;
+        updater::launch_replacement(&installed, &old).map_err(|_| {
+            updater::rollback(downloaded, &running, &installed, &old);
+            format!("新しいバージョンを起動できません。\n{manual}")
+        })
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
         let mut next = None;
+        let mut restarting = false;
         match &self.dialog {
             Dialog::None => {}
             Dialog::Error(title, message) => {
@@ -607,19 +648,20 @@ impl FavApp {
                 egui::Modal::new(egui::Id::unique("restart")).show(ctx, |ui| {
                     ui.label("ダウンロードが完了しました。新しいバージョンで再起動します。");
                     if ui.button("OK").clicked() {
-                        let old = updater::running_exe();
-                        match old.as_deref().map(|old| updater::launch_replacement(path, old)) {
-                            Some(Ok(())) => {
-                                self.connection.disconnect();
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                next = Some(Dialog::None);
+                        next = Some(match self.restart_with(path) {
+                            Ok(()) => {
+                                restarting = true;
+                                Dialog::None
                             }
-                            _ => next = Some(Dialog::Error("アップデートできません".into(),
-                                format!("新しいバージョンを起動できません。\n{} を直接起動してください。", path.display()))),
-                        }
+                            Err(message) => Dialog::Error("アップデートできません".into(), message),
+                        });
                     }
                 });
             }
+        }
+        if restarting {
+            self.connection.disconnect();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if let Some(dialog) = next {
             self.dialog = dialog;

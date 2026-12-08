@@ -1,9 +1,11 @@
 //! Self-update from GitHub Releases (port of updater.py; same release format).
 //!
 //! Fetch the latest release, pick `5ds_FAV_<version>.exe`, download it next to the running
-//! exe, verify size and the SHA-256 digest GitHub publishes for the asset, start the new exe
-//! with `--replace-old <old>`, and exit. The new exe deletes the old one. Nothing is
-//! replaced unless the digest matches. Unrelated to the read-only game connection.
+//! exe, verify size and the SHA-256 digest GitHub publishes for the asset, then swap it in as
+//! `5ds_FAV.exe` (the running exe is renamed to `<name>.old`, which Windows allows), start it
+//! with `--replace-old <old>`, and exit. The new exe deletes the old one, so one exe remains
+//! under a fixed name. Nothing is replaced unless the digest matches. Unrelated to the
+//! read-only game connection.
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -13,6 +15,9 @@ use std::time::Duration;
 
 pub const REPOSITORY: &str = "dkt-nocryne/toju5ds-favorite";
 pub const REPLACE_FLAG: &str = "--replace-old";
+/// The single exe name every update installs to (shortcuts keep working).
+pub const FIXED_NAME: &str = "5ds_FAV.exe";
+const OLD_SUFFIX: &str = ".old";
 const USER_AGENT: &str = "5ds-FAV-updater";
 const MAX_ASSET_SIZE: u64 = 200 * 1024 * 1024;
 const API_TIMEOUT: Duration = Duration::from_secs(5);
@@ -180,9 +185,49 @@ pub fn launch_replacement(new_exe: &Path, old_exe: &Path) -> std::io::Result<()>
     command.spawn().map(|_| ())
 }
 
-/// Only an older 5ds_FAV_*.exe in the running exe's own folder may be deleted. This also
-/// covers the step from the Python 1.2 exe, which passes the same flag.
-pub fn old_exe_from_args(args: &[String], current: Option<&Path>) -> Option<PathBuf> {
+/// Released builds are the fixed name or a downloaded `5ds_FAV_<version>.exe`;
+/// development builds (other names) never update.
+pub fn is_release_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case(FIXED_NAME) || asset_version(name).is_some()
+}
+
+fn same_name(a: &Path, b: &Path) -> bool {
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    name(a).is_some() && name(a) == name(b)
+}
+
+/// Swap the verified download in: `running` -> `<running>.old`, `downloaded` -> `5ds_FAV.exe`.
+/// Returns (new exe, old exe). On failure everything is put back.
+pub fn install(downloaded: &Path, running: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let folder = running.parent().ok_or("フォルダーを確認できません")?;
+    let target = folder.join(FIXED_NAME);
+    let mut old_name = running.file_name().ok_or("ファイル名を確認できません")?.to_os_string();
+    old_name.push(OLD_SUFFIX);
+    let old = folder.join(old_name);
+    if old.exists() {
+        fs::remove_file(&old).map_err(|_| format!("{} を削除できません", old.display()))?;
+    }
+    if !same_name(&target, running) && target.exists() {
+        fs::remove_file(&target)
+            .map_err(|_| format!("{FIXED_NAME} を閉じてから、もう一度アップデートしてください"))?;
+    }
+    fs::rename(running, &old).map_err(|_| "実行中のExeを置き換えられません".to_owned())?;
+    if fs::rename(downloaded, &target).is_err() {
+        let _ = fs::rename(&old, running);
+        return Err("新しいExeを配置できません".into());
+    }
+    Ok((target, old))
+}
+
+/// Undo `install` when the new exe could not be started.
+pub fn rollback(downloaded: &Path, running: &Path, installed: &Path, old: &Path) {
+    let _ = fs::rename(installed, downloaded);
+    let _ = fs::rename(old, running);
+}
+
+/// The exe to delete after an update: a sibling `<release name>.old`, or an older
+/// `5ds_FAV_<version>.exe` (passed by the Python 1.2 updater). Nothing else.
+pub fn old_exe_from_args(args: &[String], current: Option<&Path>, version: &str) -> Option<PathBuf> {
     let current = current?;
     let index = args.iter().position(|a| a == REPLACE_FLAG)?;
     let old = PathBuf::from(args.get(index + 1)?);
@@ -190,12 +235,16 @@ pub fn old_exe_from_args(args: &[String], current: Option<&Path>) -> Option<Path
     if old == current || old.parent() != current.parent() {
         return None;
     }
-    let old_version = asset_version(old.file_name()?.to_str()?)?;
-    let new_version = asset_version(current.file_name()?.to_str()?)?;
-    (old_version < new_version).then_some(old)
+    let name = old.file_name()?.to_str()?;
+    let allowed = match name.strip_suffix(OLD_SUFFIX) {
+        Some(stem) => is_release_name(stem),
+        None => asset_version(name)? < parse_version(version).ok()?,
+    };
+    allowed.then_some(old)
 }
 
-/// The old process may still be exiting; retry briefly.
+/// The old process may still be exiting; retry. The Python 1.2 exe keeps its file
+/// locked for several seconds after its window closes, so allow a generous wait.
 pub fn remove_old_exe(old: &Path, attempts: u32, delay: Duration) -> bool {
     for _ in 0..attempts {
         match fs::remove_file(old) {
@@ -207,8 +256,41 @@ pub fn remove_old_exe(old: &Path, attempts: u32, delay: Duration) -> bool {
     false
 }
 
+/// After the update from 1.2 the new exe still has its versioned name: take the fixed name
+/// unless that file already exists. Returns the new path when renamed.
+pub fn adopt_fixed_name(current: &Path) -> Option<PathBuf> {
+    asset_version(current.file_name()?.to_str()?)?;
+    let target = current.parent()?.join(FIXED_NAME);
+    if target.exists() {
+        return None;
+    }
+    fs::rename(current, &target).ok().map(|_| target)
+}
+
+/// Leftover `*.old` release exes in `folder` (e.g. when a previous cleanup was cut short).
+pub fn leftover_old_exes(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
+    entries.filter_map(Result::ok).map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(OLD_SUFFIX)).is_some_and(is_release_name))
+        .collect()
+}
+
 pub fn cleanup_after_update(args: &[String]) {
-    if let Some(old) = old_exe_from_args(args, running_exe().as_deref()) {
-        std::thread::spawn(move || remove_old_exe(&old, 40, Duration::from_millis(250)));
+    let Some(mut current) = running_exe() else { return };
+    let version = crate::app_version();
+    let old = old_exe_from_args(args, Some(&current), &version);
+    if old.is_some() && let Some(renamed) = adopt_fixed_name(&current) {
+        current = renamed;
+    }
+    let mut targets: Vec<PathBuf> = current.parent().map(leftover_old_exes).unwrap_or_default();
+    targets.extend(old);
+    targets.retain(|p| p != &current);
+    if !targets.is_empty() {
+        std::thread::spawn(move || {
+            for target in targets {
+                remove_old_exe(&target, 240, Duration::from_millis(250));
+            }
+        });
     }
 }

@@ -109,20 +109,63 @@ fn download_verifies_and_never_leaves_a_bad_exe() {
 }
 
 #[test]
-fn only_older_sibling_release_exe_is_deleted() {
+fn only_old_release_exes_beside_the_running_one_are_deleted() {
     let folder = temp_dir("cleanup");
-    let current = folder.join("5ds_FAV_1.3.exe");
-    let old = folder.join("5ds_FAV_1.2.exe");
-    std::fs::write(&old, b"old").unwrap();
+    let current = folder.join(updater::FIXED_NAME);
     let args = |p: &PathBuf| vec!["app".to_owned(), updater::REPLACE_FLAG.to_owned(), p.display().to_string()];
-    assert_eq!(updater::old_exe_from_args(&args(&old), Some(&current)), Some(old.clone()));
-    std::fs::create_dir_all(folder.join("sub")).unwrap();
-    for bad in [current.clone(), folder.join("5ds_FAV_1.4.exe"), folder.join("other.exe"), folder.join("sub").join("5ds_FAV_1.2.exe")] {
-        assert_eq!(updater::old_exe_from_args(&args(&bad), Some(&current)), None, "{bad:?}");
+    // Rust -> Rust: the renamed previous exe. Python 1.2 -> Rust: the older versioned exe.
+    for good in ["5ds_FAV.exe.old", "5ds_FAV_1.3.1.exe.old", "5ds_FAV_1.2.exe"] {
+        let old = folder.join(good);
+        assert_eq!(updater::old_exe_from_args(&args(&old), Some(&current), "1.4"), Some(old), "{good}");
     }
-    assert_eq!(updater::old_exe_from_args(&args(&old), None), None);
-    assert_eq!(updater::old_exe_from_args(&["app".into(), updater::REPLACE_FLAG.into()], Some(&current)), None);
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+    for bad in [current.clone(), folder.join("5ds_FAV_1.4.exe"), folder.join("5ds_FAV_1.5.exe"),
+                folder.join("other.exe"), folder.join("other.exe.old"), folder.join("sub").join("5ds_FAV.exe.old")] {
+        assert_eq!(updater::old_exe_from_args(&args(&bad), Some(&current), "1.4"), None, "{bad:?}");
+    }
+    let old = folder.join("5ds_FAV.exe.old");
+    assert_eq!(updater::old_exe_from_args(&args(&old), None, "1.4"), None);
+    assert_eq!(updater::old_exe_from_args(&["app".into(), updater::REPLACE_FLAG.into()], Some(&current), "1.4"), None);
+    std::fs::write(&old, b"old").unwrap();
+    std::fs::write(folder.join("other.exe.old"), b"keep").unwrap();
+    assert_eq!(updater::leftover_old_exes(&folder), vec![old.clone()]);
     assert!(updater::remove_old_exe(&old, 3, Duration::from_millis(1)));
     assert!(!old.exists());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn install_swaps_in_the_fixed_name_and_rolls_back() {
+    for running_name in ["5ds_FAV.exe", "5ds_FAV_1.3.1.exe"] {
+        let folder = temp_dir("install");
+        let running = folder.join(running_name);
+        let downloaded = folder.join("5ds_FAV_1.4.exe");
+        std::fs::write(&running, b"old exe").unwrap();
+        std::fs::write(&downloaded, b"new exe").unwrap();
+        let (installed, old) = updater::install(&downloaded, &running).unwrap();
+        assert_eq!(installed, folder.join(updater::FIXED_NAME));
+        assert_eq!(old, folder.join(format!("{running_name}.old")));
+        assert_eq!(std::fs::read(&installed).unwrap(), b"new exe");
+        assert_eq!(std::fs::read(&old).unwrap(), b"old exe");
+        assert!(!downloaded.exists());
+        updater::rollback(&downloaded, &running, &installed, &old);
+        assert_eq!(std::fs::read(&running).unwrap(), b"old exe");
+        assert_eq!(std::fs::read(&downloaded).unwrap(), b"new exe");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}
+
+#[test]
+fn versioned_exe_takes_the_fixed_name_once() {
+    let folder = temp_dir("adopt");
+    let versioned = folder.join("5ds_FAV_1.4.exe");
+    std::fs::write(&versioned, b"exe").unwrap();
+    let fixed = updater::adopt_fixed_name(&versioned).unwrap();
+    assert_eq!(fixed, folder.join(updater::FIXED_NAME));
+    assert!(!versioned.exists());
+    std::fs::write(&versioned, b"exe").unwrap();
+    assert_eq!(updater::adopt_fixed_name(&versioned), None);
+    assert_eq!(updater::adopt_fixed_name(&fixed), None);
+    assert!(updater::is_release_name("5ds_FAV.exe") && !updater::is_release_name("toju5ds_fav.exe"));
     std::fs::remove_dir_all(folder).unwrap();
 }
