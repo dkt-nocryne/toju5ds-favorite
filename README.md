@@ -24,7 +24,22 @@ SHA-256を確認してから再起動し、古いExeを削除します。ショ�
 
 詳しい仕様と確認状況は [READ_ONLY_INTEGRATION.md](READ_ONLY_INTEGRATION.md) を参照してください。
 
-## ソースから起動・テスト・ビルド
+## Rust版（1.3以降）
+
+`rust/` にRust版があります（判定・読み取り・通知・更新はPython版と同じ機能、GUIはegui）。
+手動予測はPython版の全組み合わせと一致することをテストで確認しています。
+
+```
+cd rust
+cargo test
+cargo run --release
+cargo run --release --bin fav-cli -- --left スライム --right 死者 --stage 11
+./build-release.ps1
+```
+
+依存ライブラリの選定は [docs/adr/0001-rust-migration.md](docs/adr/0001-rust-migration.md) を参照してください。
+
+## ソースから起動・テスト・ビルド（Python版 1.2）
 
 Python 3.10以上（Tkinter付き）。実行に外部ライブラリは不要です。リポジトリのルートで実行します。
 

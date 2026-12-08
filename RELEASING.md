@@ -1,5 +1,17 @@
 # リリース手順
 
+## Rust版（1.3以降）
+
+1. `rust/Cargo.toml` の `version` を上げる（例: `"1.4.0"` → Exe名は `5ds_FAV_1.4.exe`）。
+2. `rust/build-release.ps1` を実行（テスト → ビルド → `dist/5ds_FAV_<版>.exe` → `--self-test` → SHA-256表示）。
+3. コミットしてpush。
+4. `gh release create v1.4 dist/5ds_FAV_1.4.exe --title "1.4" --notes "変更点"`
+
+深いフォルダーではリンカーがパス長制限で失敗するため、スクリプトはビルド出力を `%TEMP%` 配下に置きます。
+以下の条件はPython版と共通です。1.2（Python版）からも同じ仕組みでRust版へ自動更新されます。
+
+## Python版（1.2）
+
 アプリは起動時に GitHub の最新リリース（`releases/latest`）を確認します。
 
 1. `favorite_app/__init__.py` の `__version__` を上げる（例: `"1.3"`）。

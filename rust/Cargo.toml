@@ -1,0 +1,31 @@
+[package]
+name = "toju5ds_fav"
+version = "1.3.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["clipboard", "default_fonts", "glow"] }
+encoding_rs = "0.8.44"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+ureq = "3.6.0"
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_Media_Audio", "Win32_Security", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+winresource = "0.1.34"
+
+[[bin]]
+name = "toju5ds_fav"
+path = "src/main.rs"
+
+[[bin]]
+name = "fav-cli"
+path = "src/bin/fav-cli.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
